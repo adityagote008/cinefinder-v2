@@ -8,7 +8,7 @@ interface CustomFilterButtonProps {
 
 export default function CustomFilterButton({ onClick }: CustomFilterButtonProps) {
   return (
-    <div className="mt-6 px-5">
+    <div>
       <motion.button
         type="button"
         whileTap={{ scale: 0.98 }}

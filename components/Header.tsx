@@ -1,6 +1,6 @@
 "use client";
 
-import { Heart, X } from "./icons";
+import { Crown, X } from "./icons";
 import CinemaTagline from "./CinemaTagline";
 
 interface HeaderProps {
@@ -43,9 +43,9 @@ export default function Header({
             type="button"
             onClick={onWatchlist}
             className="relative flex items-center justify-center rounded-full border border-border-chip bg-bg-chip p-2.5 text-ink-secondary transition-colors duration-200 ease-out hover:text-red-primary hover:border-red-900/50"
-            aria-label={`Your watchlist${watchlistCount > 0 ? ` (${watchlistCount} saved)` : ""}`}
+            aria-label={`Your Crown Jewels${watchlistCount > 0 ? ` (${watchlistCount} crowned)` : ""}`}
           >
-            <Heart className="h-4 w-4" filled={watchlistCount > 0} />
+            <Crown className="h-4 w-4" filled={watchlistCount > 0} />
             {watchlistCount > 0 && (
               <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-primary px-1 text-[10px] font-bold text-white">
                 {watchlistCount}

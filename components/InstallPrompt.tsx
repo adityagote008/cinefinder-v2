@@ -67,7 +67,7 @@ export default function InstallPrompt() {
           animate={{ y: 0, opacity: 1 }}
           exit={{ y: 100, opacity: 0 }}
           transition={{ duration: 0.25, ease: "easeOut" }}
-          className="fixed bottom-4 left-4 right-4 z-40 mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-red-900/40 bg-bg-elevated p-4 shadow-red-glow-lg"
+          className="fixed bottom-24 left-4 right-4 z-40 lg:bottom-4 mx-auto flex max-w-md items-center gap-3 rounded-2xl border border-red-900/40 bg-bg-elevated p-4 shadow-red-glow-lg"
         >
           <div
             className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-red-primary to-red-deep text-lg"

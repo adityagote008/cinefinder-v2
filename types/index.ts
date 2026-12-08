@@ -1,4 +1,4 @@
-export type Screen = "home" | "platforms" | "preferences" | "filters" | "results" | "details" | "watchlist";
+export type Screen = "home" | "platforms" | "preferences" | "filters" | "results" | "details" | "watchlist" | "discover";
 
 export interface QuickPick {
   id: string;
@@ -40,6 +40,9 @@ export interface Movie {
   posterUrl?: string | null;
   tmdbId?: number | null;
   mediaType?: "movie" | "tv" | null;
+  // Set when known (trending, franchise, details) so unreleased titles can't be marked "watched".
+  releaseDate?: string | null;
+  upcoming?: boolean;
 }
 
 export interface RecommendResponse {
@@ -55,6 +58,11 @@ export interface CastMember {
 
 export interface MovieDetails {
   trailerKey: string | null;
+  collectionId: number | null;
+  collectionName: string | null;
+  trailerSearchUrl: string;
+  releaseDate: string | null;
+  upcoming: boolean;
   cast: CastMember[];
   director: string | null;
   synopsis: string;
@@ -74,4 +82,46 @@ export interface Comment {
   rating: number; // 1-5
   text: string;
   createdAt: string; // ISO date string
+}
+
+export interface TrendingItem {
+  tmdbId: number;
+  mediaType: "movie" | "tv";
+  title: string;
+  year: string;
+  genre: string;
+  posterUrl: string | null;
+  backdropUrl: string | null;
+  rating: string | null;
+  ratingSource: "IMDb" | "TMDB";
+  releaseDate: string | null;
+  upcoming: boolean;
+  badge: "hot" | "new" | "soon" | "acclaimed" | "regional";
+  badgeLabel?: string;
+}
+
+export interface CollectionPart {
+  tmdbId: number;
+  title: string;
+  year: string;
+  posterUrl: string | null;
+  releaseDate: string | null;
+  upcoming: boolean;
+}
+
+export interface FranchiseInfo {
+  name: string;
+  parts: CollectionPart[];
+}
+
+export interface SearchResult {
+  tmdbId: number;
+  mediaType: "movie" | "tv";
+  title: string;
+  year: string;
+  posterUrl: string | null;
+  rating: string | null;
+  overview: string;
+  releaseDate: string | null;
+  upcoming: boolean;
 }

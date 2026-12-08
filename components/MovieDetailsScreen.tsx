@@ -1,12 +1,16 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import Image from "next/image";
+import TmdbImage from "./TmdbImage";
 import { motion } from "framer-motion";
 import { Comment, Movie, MovieDetails } from "@/types";
 import Header from "./Header";
 import ShareModal from "./ShareModal";
-import { ArrowLeft, Heart, Share } from "./icons";
+import { ArrowLeft, Bookmark, CheckCircle, Share } from "./icons";
+import CrownButton, { CrownBadge } from "./CrownBadge";
+import OscarBadge, { useOscars } from "./OscarBadge";
+import FranchiseSection from "./FranchiseSection";
+import { formatReleaseDate } from "@/lib/format";
 
 interface MovieDetailsScreenProps {
   movie: Movie;
@@ -17,6 +21,12 @@ interface MovieDetailsScreenProps {
   onOpenWatchlist: () => void;
   watchlistCount: number;
   backLabel?: string;
+  isMustWatch: boolean;
+  isWatched: boolean;
+  onToggleMustWatch: (movie: Movie) => void;
+  onToggleWatched: (movie: Movie) => void;
+  onOpenTitle: (movie: Movie) => void;
+  onUnreleasedDetected: (movie: Movie) => void;
 }
 
 // Comments are personal notes saved only on this device (localStorage) —
@@ -53,10 +63,18 @@ export default function MovieDetailsScreen({
   onOpenWatchlist,
   watchlistCount,
   backLabel = "Back to results",
+  isMustWatch,
+  isWatched,
+  onToggleMustWatch,
+  onToggleWatched,
+  onOpenTitle,
+  onUnreleasedDetected,
 }: MovieDetailsScreenProps) {
+  const oscars = useOscars(movie.title, movie.year);
   const [details, setDetails] = useState<MovieDetails | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   const [notes, setNotes] = useState<Comment[]>([]);
   const [draftName, setDraftName] = useState("");
@@ -69,26 +87,49 @@ export default function MovieDetailsScreen({
     setNotes(loadNotes(movie));
   }, [movie]);
 
+  // Not released yet? It can be "Must Watch" but not "Watched".
+  const unreleased = movie.upcoming === true || details?.upcoming === true;
+  const comingText = formatReleaseDate(details?.releaseDate ?? movie.releaseDate);
+
+  useEffect(() => {
+    if (details?.upcoming && isWatched) onUnreleasedDetected(movie);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [details?.upcoming, isWatched]);
+
   useEffect(() => {
     let cancelled = false;
 
     async function fetchDetails() {
-      if (!movie.tmdbId || !movie.mediaType) {
-        setLoading(false);
-        setError("No extra details are available for this title.");
-        return;
-      }
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch("/api/movie-details", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ tmdbId: movie.tmdbId, mediaType: movie.mediaType }),
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data?.error ?? "Something went wrong.");
-        if (!cancelled) setDetails(data.details as MovieDetails);
+        // Retry quietly (up to 3 tries) before ever showing an error — most
+        // failures are a momentary network hiccup.
+        let lastError = "Something went wrong.";
+        for (const delay of [0, 1200, 3000]) {
+          if (delay) await new Promise((r) => setTimeout(r, delay));
+          if (cancelled) return;
+          try {
+            const res = await fetch("/api/movie-details", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify(
+                movie.tmdbId && movie.mediaType
+                  ? { tmdbId: movie.tmdbId, mediaType: movie.mediaType }
+                  : { title: movie.title, year: movie.year }
+              ),
+            });
+            const data = await res.json();
+            if (res.ok) {
+              if (!cancelled) setDetails(data.details as MovieDetails);
+              return;
+            }
+            lastError = data?.error ?? lastError;
+          } catch (err) {
+            lastError = err instanceof Error ? err.message : lastError;
+          }
+        }
+        throw new Error(lastError);
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : "Something went wrong.");
@@ -102,7 +143,7 @@ export default function MovieDetailsScreen({
     return () => {
       cancelled = true;
     };
-  }, [movie.tmdbId, movie.mediaType]);
+  }, [movie.tmdbId, movie.mediaType, movie.title, movie.year, attempt]);
 
   function handlePostNote() {
     if (!draftText.trim()) return;
@@ -142,10 +183,9 @@ export default function MovieDetailsScreen({
 
       {details?.backdropUrl && (
         <div className="relative mt-4 h-44 w-full overflow-hidden">
-          <Image
+          <TmdbImage
             src={details.backdropUrl}
             alt=""
-            fill
             sizes="100vw"
             className="object-cover opacity-60"
           />
@@ -166,15 +206,52 @@ export default function MovieDetailsScreen({
             <span className="rounded-full border border-red-900/40 bg-red-darker/30 px-2.5 py-1 text-[12px] font-bold text-red-primary">
               ★ {movie.rating}
             </span>
+            {oscars ? <OscarBadge count={oscars} /> : null}
+            {isSaved ? <CrownBadge /> : null}
+            <CrownButton
+              crowned={isSaved}
+              label={movie.title}
+              disabled={!isSaved && unreleased}
+              title={!isSaved && unreleased ? "You can crown it once it is released and you’ve watched it" : undefined}
+              onClick={() => onToggleWatchlist(movie)}
+            />
             <button
               type="button"
-              onClick={() => onToggleWatchlist(movie)}
-              aria-pressed={isSaved}
-              className="flex items-center gap-1.5 rounded-full border border-border-chip bg-bg-chip px-3 py-1 text-[12px] font-semibold text-ink-secondary transition-colors duration-200 ease-out hover:text-red-primary hover:border-red-900/50"
+              onClick={() => onToggleMustWatch(movie)}
+              aria-pressed={isMustWatch}
+              title="Keep this in your Must Watch collection for later"
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors duration-200 ease-out ${
+                isMustWatch
+                  ? "border-amber-400/50 bg-amber-400/15 text-amber-300"
+                  : "border-border-chip bg-bg-chip text-ink-secondary hover:border-amber-400/40 hover:text-amber-300"
+              }`}
             >
-              <Heart className="h-3.5 w-3.5" filled={isSaved} />
-              {isSaved ? "Saved" : "Save"}
+              <Bookmark className="h-3.5 w-3.5" filled={isMustWatch} />
+              {isMustWatch ? "In Must Watch" : "Must Watch"}
             </button>
+            {unreleased ? (
+              <span
+                title="You can mark it as watched once it is released"
+                className="flex items-center gap-1.5 rounded-full border border-red-primary/40 bg-red-primary/10 px-3 py-1 text-[12px] font-semibold text-red-bright"
+              >
+                Coming{comingText ? ` ${comingText}` : " soon"}
+              </span>
+            ) : (
+            <button
+              type="button"
+              onClick={() => onToggleWatched(movie)}
+              aria-pressed={isWatched}
+              title="Mark as watched"
+              className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors duration-200 ease-out ${
+                isWatched
+                  ? "border-emerald-400/50 bg-emerald-400/15 text-emerald-300"
+                  : "border-border-chip bg-bg-chip text-ink-secondary hover:border-emerald-400/40 hover:text-emerald-300"
+              }`}
+            >
+              <CheckCircle className="h-3.5 w-3.5" filled={isWatched} />
+              {isWatched ? "Watched" : "Mark watched"}
+            </button>
+            )}
             <button
               type="button"
               onClick={() => setShareModalOpen(true)}
@@ -208,7 +285,14 @@ export default function MovieDetailsScreen({
 
         {error && !loading && (
           <div className="mt-8 rounded-2xl border border-red-900/40 bg-red-darker/20 p-4 text-[14px] text-red-primary">
-            {error}
+            <p>{error}</p>
+            <button
+              type="button"
+              onClick={() => setAttempt((n) => n + 1)}
+              className="mt-3 rounded-full border border-red-primary/50 px-4 py-2 text-[13px] font-semibold text-red-bright transition-colors duration-200 ease-out hover:bg-red-primary/10"
+            >
+              Try again
+            </button>
           </div>
         )}
 
@@ -229,9 +313,17 @@ export default function MovieDetailsScreen({
                   />
                 </div>
               ) : (
-                <p className="rounded-2xl border border-border-subtle bg-bg-chip p-4 text-[14px] text-ink-muted">
-                  No trailer available for this title yet.
-                </p>
+                <div className="rounded-2xl border border-border-subtle bg-bg-chip p-4 text-[14px] text-ink-muted">
+                  <p>No working trailer found for this title.</p>
+                  <a
+                    href={details.trailerSearchUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="mt-3 inline-flex h-10 items-center rounded-full bg-red-primary px-4 text-[13px] font-semibold text-white transition-transform duration-200 ease-out hover:-translate-y-0.5"
+                  >
+                    Search trailer on YouTube
+                  </a>
+                </div>
               )}
             </section>
 
@@ -255,10 +347,9 @@ export default function MovieDetailsScreen({
                       <div className="mx-auto h-20 w-20 overflow-hidden rounded-full bg-bg-chip">
                         {member.photoUrl ? (
                           <div className="relative h-full w-full">
-                            <Image
+                            <TmdbImage
                               src={member.photoUrl}
                               alt={member.name}
-                              fill
                               sizes="80px"
                               className="object-cover"
                             />
@@ -279,6 +370,15 @@ export default function MovieDetailsScreen({
               </section>
             )}
           </>
+        )}
+
+        {/* Shown after the trailer/cast have loaded, so the page never opens on this section */}
+        {!loading && (
+          <FranchiseSection
+            movie={movie}
+            collectionId={details?.collectionId ?? null}
+            onOpenTitle={onOpenTitle}
+          />
         )}
 
         {/* Personal notes — device-only, not a shared public comment section */}

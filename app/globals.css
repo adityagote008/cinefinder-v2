@@ -51,3 +51,9 @@ input:focus-visible,
     scroll-behavior: auto !important;
   }
 }
+
+
+@keyframes oscar-shine {
+  0%, 60% { transform: translateX(0); }
+  100% { transform: translateX(520%); }
+}

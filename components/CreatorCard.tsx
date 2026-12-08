@@ -1,6 +1,6 @@
 export default function CreatorCard() {
   return (
-    <div className="mx-5 mt-6 rounded-2xl border border-red-900/30 bg-gradient-to-br from-red-darker/50 via-bg-card to-black p-4">
+    <div className="mt-8 rounded-2xl border border-red-900/30 bg-gradient-to-br from-red-darker/50 via-bg-card to-black p-4">
       <p className="mb-3 flex items-center gap-1.5 text-[11px] font-bold tracking-widest2 text-red-primary">
         <span aria-hidden="true">✦</span> CREATED BY
       </p>

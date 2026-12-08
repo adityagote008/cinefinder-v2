@@ -2,9 +2,24 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { FILTER_GROUPS, LANGUAGE_OPTIONS, RUNTIME_OPTIONS, PLATFORM_OPTIONS } from "@/lib/constants";
-import { getWatchlist, toggleWatchlist, mergeWatchlist } from "@/lib/watchlist";
+import {
+  getLegacyWatchlist,
+  getWatchlist,
+  mergeWatchlist,
+  SyncData,
+  takeMigrationTurn,
+  toggleWatchlist,
+} from "@/lib/watchlist";
+import {
+  addToCollection,
+  getCollection,
+  isInCollection,
+  isUnreleased,
+  mergeIntoCollection,
+  removeFromCollection,
+} from "@/lib/collections";
 import { loadSavedPrefs, savePrefs } from "@/lib/preferences";
-import { Movie, QuickPick, Screen } from "@/types";
+import { Movie, QuickPick, Screen, SearchResult } from "@/types";
 import { useFilters } from "@/hooks/useFilters";
 import HomeScreen from "@/components/HomeScreen";
 import PlatformsScreen from "@/components/PlatformsScreen";
@@ -13,6 +28,7 @@ import FiltersScreen from "@/components/FiltersScreen";
 import ResultsScreen from "@/components/ResultsScreen";
 import MovieDetailsScreen from "@/components/MovieDetailsScreen";
 import WatchlistScreen from "@/components/WatchlistScreen";
+import DiscoverScreen from "@/components/DiscoverScreen";
 
 interface ResultsContext {
   title: string;
@@ -106,29 +122,141 @@ export default function Page() {
     setWatchlist(getWatchlist());
   }, []);
 
-  const handleToggleWatchlist = useCallback((movie: Movie) => {
-    setWatchlist((prev) => toggleWatchlist(prev, movie));
-  }, []);
-
-  // Returns how many titles were actually new, so the Watchlist screen can
-  // show an accurate confirmation message. Computed directly from the
-  // current watchlist rather than inside the setState updater, since
-  // reading a value back out of an updater function isn't a reliable
-  // pattern in React.
-  const handleImportWatchlist = useCallback(
-    (incoming: Movie[]) => {
-      const updated = mergeWatchlist(watchlist, incoming);
-      const addedCount = updated.length - watchlist.length;
-      setWatchlist(updated);
-      return addedCount;
-    },
-    [watchlist]
-  );
-
   const handleOpenWatchlist = useCallback(() => {
     setScreenBeforeWatchlist(screen);
     setScreen("watchlist");
   }, [screen]);
+
+  // "Must Watch" (watch later) and "Watched" collections — device-only, like
+  // the watchlist. Marking something watched takes it off Must Watch.
+  const [mustWatch, setMustWatch] = useState<Movie[]>([]);
+  const [watched, setWatched] = useState<Movie[]>([]);
+  useEffect(() => {
+    let mw = getCollection("mustWatch");
+    let w = getCollection("watched");
+    // One-time: what used to be "saved for later" now lives in Must Watch.
+    // (The old list is left in storage untouched, as a backup.)
+    if (takeMigrationTurn()) {
+      for (const m of getLegacyWatchlist()) {
+        if (!isInCollection(w, m.title)) mw = addToCollection("mustWatch", mw, m);
+      }
+    }
+    // Anything unreleased that ended up in Watched belongs in Must Watch.
+    for (const m of w.filter(isUnreleased)) {
+      mw = addToCollection("mustWatch", mw, m);
+      w = removeFromCollection("watched", w, m.title);
+    }
+    setMustWatch(mw);
+    setWatched(w);
+  }, []);
+
+  // A title is in Must Watch OR Watched, never both: choosing one moves it
+  // out of the other. (Unreleased titles can only be Must Watch.)
+  const handleToggleMustWatch = useCallback(
+    (movie: Movie) => {
+      if (isInCollection(mustWatch, movie.title)) {
+        setMustWatch(removeFromCollection("mustWatch", mustWatch, movie.title));
+        return;
+      }
+      setWatched((prev) => removeFromCollection("watched", prev, movie.title));
+      setMustWatch(addToCollection("mustWatch", mustWatch, movie));
+    },
+    [mustWatch]
+  );
+
+  const handleToggleWatched = useCallback(
+    (movie: Movie) => {
+      if (isInCollection(watched, movie.title)) {
+        setWatched(removeFromCollection("watched", watched, movie.title));
+        return;
+      }
+      if (isUnreleased(movie)) return; // can't have watched something that isn't out yet
+      setMustWatch((mw) => removeFromCollection("mustWatch", mw, movie.title));
+      setWatched(addToCollection("watched", watched, movie));
+    },
+    [watched]
+  );
+
+  // Crown / un-crown. A crowned title is, by definition, one you have watched
+  // and loved — so crowning also marks it Watched and takes it off Must Watch,
+  // and an unreleased title can't be crowned yet.
+  const handleToggleWatchlist = useCallback(
+    (movie: Movie) => {
+      if (isInCollection(watchlist, movie.title)) {
+        setWatchlist(toggleWatchlist(watchlist, movie));
+        return;
+      }
+      if (isUnreleased(movie)) return;
+      setWatchlist(toggleWatchlist(watchlist, movie));
+      setMustWatch((mw) => removeFromCollection("mustWatch", mw, movie.title));
+      setWatched((prev) => addToCollection("watched", prev, movie));
+    },
+    [watchlist]
+  );
+
+  // Details discovered a title in "Watched" that isn't released yet: fix it.
+  const handleUnreleasedDetected = useCallback((movie: Movie) => {
+    setWatched((prev) => removeFromCollection("watched", prev, movie.title));
+    setMustWatch((prev) => addToCollection("mustWatch", prev, movie));
+  }, []);
+
+  const handleSelectSearch = useCallback(
+    (r: SearchResult) => {
+      setSelectedMovie({
+        title: r.title,
+        year: r.year,
+        genre: "—",
+        rating: r.rating ? `${r.rating}/10` : "N/A",
+        reason: r.overview,
+        posterUrl: r.posterUrl,
+        tmdbId: r.tmdbId,
+        mediaType: r.mediaType,
+        releaseDate: r.releaseDate,
+        upcoming: r.upcoming,
+      });
+      setDetailsBackTarget(screen === "discover" ? "discover" : "home");
+      setScreen("details");
+    },
+    [screen]
+  );
+
+  // Pasting a sync code: adds what's missing to all three lists. Anything
+  // that arrives as Watched also leaves Must Watch.
+  const handleImportSync = useCallback(
+    (data: SyncData) => {
+      const nextWatchlist = mergeWatchlist(watchlist, data.watchlist);
+      const nextWatched = mergeIntoCollection("watched", watched, data.watched);
+      const nextMust = mergeIntoCollection("mustWatch", mustWatch, data.mustWatch, nextWatched);
+      setWatchlist(nextWatchlist);
+      setWatched(nextWatched);
+      setMustWatch(nextMust);
+      return {
+        watchlist: nextWatchlist.length - watchlist.length,
+        watched: nextWatched.length - watched.length,
+        mustWatch: data.mustWatch.filter(
+          (m) => !isInCollection(mustWatch, m.title) && !isInCollection(nextWatched, m.title)
+        ).length,
+      };
+    },
+    [watchlist, watched, mustWatch]
+  );
+
+  const [discoverTab, setDiscoverTab] = useState<"must" | "watched">("must");
+  const handleOpenDiscover = useCallback(() => {
+    setDiscoverTab("must");
+    setScreen("discover");
+  }, []);
+  const handleOpenDiscoverTab = useCallback((tab: "must" | "watched") => {
+    setDiscoverTab(tab);
+    setScreen("discover");
+  }, []);
+
+  // Opening another title from inside the details screen (a franchise or
+  // universe entry): same back target, new title, back to the top.
+  const handleOpenTitle = useCallback((movie: Movie) => {
+    setSelectedMovie(movie);
+    window.scrollTo({ top: 0 });
+  }, []);
 
   // Slide 2 + Slide 3 state — precision-narrowing preferences (all multi-select)
   // Starts from whatever was saved last time, same as the filters above.
@@ -187,10 +315,7 @@ export default function Page() {
       setLoading(true);
       setError(null);
       try {
-        const res = await fetch("/api/recommend", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
+        const requestBody = JSON.stringify({
             mood: ctx.mood,
             genre: ctx.genre,
             category: ctx.category,
@@ -201,29 +326,57 @@ export default function Page() {
             runtimes: ctx.runtimes.map((id) => labelFor(RUNTIME_OPTIONS, id)),
             // Soft personalization signal — the AI is told to use this only
             // as a taste hint, never a hard requirement.
+            // Crown Jewels = the viewer's all-time favourites: the best taste signal.
             tasteSignals: watchlist.slice(0, 8).map((m) => m.title),
-            excludeTitles,
+            // Never suggest something they have already watched.
+            excludeTitles: [...excludeTitles, ...watched.map((m) => m.title)].slice(0, 80),
             count,
-          }),
         });
+        // One automatic retry if the connection drops (e.g. server restarting).
+        const send = () =>
+          fetch("/api/recommend", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: requestBody,
+          });
+        let res: Response;
+        try {
+          res = await send();
+        } catch {
+          await new Promise((r) => setTimeout(r, 1200));
+          res = await send();
+        }
         const data = await res.json();
         if (!res.ok) {
           throw new Error(data?.error ?? "Something went wrong.");
         }
         return data.movies as Movie[];
       } catch (err) {
-        setError(err instanceof Error ? err.message : "Something went wrong.");
+        const message = err instanceof Error ? err.message : "Something went wrong.";
+        setError(
+          message === "Failed to fetch"
+            ? "Couldn’t reach the server. Check your connection and tap Show 5 More to try again."
+            : message
+        );
         return [];
       } finally {
         setLoading(false);
       }
     },
-    [watchlist]
+    [watchlist, watched]
   );
 
   const handleQuickPick = useCallback((pick: QuickPick) => {
     setPendingQuickPick(pick);
     setScreen("platforms");
+  }, []);
+
+  // Opens a title picked on Home (featured pick or trending list) straight
+  // on its details screen; "Back" returns to Home.
+  const handleSelectFromHome = useCallback((movie: Movie) => {
+    setSelectedMovie(movie);
+    setDetailsBackTarget("home");
+    setScreen("details");
   }, []);
 
   const handleCustomFilters = useCallback(() => {
@@ -365,10 +518,18 @@ export default function Page() {
       <HomeScreen
         onQuickPick={handleQuickPick}
         onCustomFilters={handleCustomFilters}
+        onOpenDiscover={handleOpenDiscover}
         onSurpriseMe={handleSurpriseMe}
         surpriseLoading={loading}
         onOpenWatchlist={handleOpenWatchlist}
         watchlistCount={watchlist.length}
+        watchlist={watchlist}
+        onToggleWatchlist={handleToggleWatchlist}
+        onSelectMovie={handleSelectFromHome}
+        onSelectSearchResult={handleSelectSearch}
+        platforms={platforms}
+        onTogglePlatform={togglePlatform}
+        onClearPlatforms={() => setPlatforms([])}
       />
     );
   }
@@ -425,7 +586,9 @@ export default function Page() {
       detailsBackTarget === "home"
         ? "Back to home"
         : detailsBackTarget === "watchlist"
-        ? "Back to watchlist"
+        ? "Back to Crown Jewels"
+        : detailsBackTarget === "discover"
+        ? "Back to Discover"
         : "Back to results";
     return (
       <MovieDetailsScreen
@@ -439,6 +602,36 @@ export default function Page() {
         onOpenWatchlist={handleOpenWatchlist}
         watchlistCount={watchlist.length}
         backLabel={backLabel}
+        isMustWatch={isInCollection(mustWatch, selectedMovie.title)}
+        isWatched={isInCollection(watched, selectedMovie.title)}
+        onToggleMustWatch={handleToggleMustWatch}
+        onToggleWatched={handleToggleWatched}
+        onOpenTitle={handleOpenTitle}
+        onUnreleasedDetected={handleUnreleasedDetected}
+      />
+    );
+  }
+
+  if (screen === "discover") {
+    return (
+      <DiscoverScreen
+        key={discoverTab}
+        initialTab={discoverTab}
+        mustWatch={mustWatch}
+        watched={watched}
+        watchlist={watchlist}
+        onCustomFilters={handleCustomFilters}
+        onHome={() => setScreen("home")}
+        onOpenWatchlist={handleOpenWatchlist}
+        onSelectSearchResult={handleSelectSearch}
+        onSelectMovie={(movie) => {
+          setSelectedMovie(movie);
+          setDetailsBackTarget("discover");
+          setScreen("details");
+        }}
+        onToggleWatchlist={handleToggleWatchlist}
+        onToggleMustWatch={handleToggleMustWatch}
+        onToggleWatched={handleToggleWatched}
       />
     );
   }
@@ -447,13 +640,16 @@ export default function Page() {
     return (
       <WatchlistScreen
         watchlist={watchlist}
+        mustWatch={mustWatch}
+        watched={watched}
+        onOpenDiscover={handleOpenDiscoverTab}
         onSelectMovie={(movie) => {
           setSelectedMovie(movie);
           setDetailsBackTarget("watchlist");
           setScreen("details");
         }}
         onToggleWatchlist={handleToggleWatchlist}
-        onImport={handleImportWatchlist}
+        onImport={handleImportSync}
         onBack={() => setScreen(screenBeforeWatchlist)}
         onReset={handleReset}
       />

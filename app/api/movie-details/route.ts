@@ -1,21 +1,33 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getMovieDetails } from "@/lib/tmdb";
+import { findTmdbIdentity, getMovieDetails } from "@/lib/tmdb";
 
 export const runtime = "nodejs";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const { tmdbId, mediaType } = body ?? {};
+    const { title, year } = body ?? {};
+    let id = Number(body?.tmdbId);
+    let type: "movie" | "tv" | null =
+      body?.mediaType === "movie" || body?.mediaType === "tv" ? body.mediaType : null;
 
-    if (!tmdbId || (mediaType !== "movie" && mediaType !== "tv")) {
+    // If the poster lookup earlier failed we have no id yet — find it now.
+    if ((!id || !type) && typeof title === "string" && title.trim()) {
+      const identity = await findTmdbIdentity(title.trim(), typeof year === "string" ? year : undefined);
+      if (identity) {
+        id = identity.tmdbId;
+        type = identity.mediaType;
+      }
+    }
+
+    if (!id || !type) {
       return NextResponse.json(
-        { error: "A valid tmdbId and mediaType ('movie' or 'tv') are required." },
-        { status: 400 }
+        { error: "Couldn’t find this title on TMDB right now. Please try again." },
+        { status: 404 }
       );
     }
 
-    const details = await getMovieDetails(Number(tmdbId), mediaType);
+    const details = await getMovieDetails(id, type);
 
     if (!details) {
       return NextResponse.json(

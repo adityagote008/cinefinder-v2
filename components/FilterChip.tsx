@@ -1,6 +1,6 @@
 "use client";
 
-import Image from "next/image";
+import TmdbImage from "./TmdbImage";
 import { cn } from "@/lib/utils";
 
 interface FilterChipProps {
@@ -28,7 +28,7 @@ export default function FilterChip({ label, emoji, logoUrl, active, onClick }: F
     >
       {logoUrl ? (
         <span className="relative mr-2.5 h-7 w-7 shrink-0 overflow-hidden rounded-full bg-white/10 sm:h-9 sm:w-9">
-          <Image src={logoUrl} alt="" fill sizes="36px" className="object-cover" />
+          <TmdbImage src={logoUrl} alt="" sizes="36px" className="object-cover" />
         </span>
       ) : (
         emoji && (

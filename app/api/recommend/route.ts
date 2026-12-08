@@ -44,18 +44,26 @@ export async function POST(req: NextRequest) {
       count = 5,
     } = body ?? {};
 
-    // Runs alongside nothing else expensive here, so no real latency cost —
-    // gives Gemini free, real awareness of what's actually current this week.
+    // Served from a 6-hour cache (refreshed in the background), so this adds
+    // essentially no waiting.
     const trendingTitles = await getTrendingTitles();
+
+    // Lists come from the browser: keep only short strings, and cap their size.
+    const cleanList = (v: unknown, max: number): string[] =>
+      Array.isArray(v)
+        ? v.filter((t): t is string => typeof t === "string").map((t) => t.slice(0, 120)).slice(0, max)
+        : [];
 
     const movies = await getMovieRecommendations({
       filters: { mood, genre, category, style, searchQuery, platforms, languages, runtimes },
-      excludeTitles,
+      excludeTitles: cleanList(excludeTitles, 80),
       count: Math.min(Math.max(Number(count) || 5, 1), 10),
       trendingTitles,
-      tasteSignals,
+      tasteSignals: cleanList(tasteSignals, 8),
     });
 
+    // Poster lookups are capped per title (a few seconds); any that miss are
+    // filled in later by the result cards themselves.
     const moviesWithPosters = await enrichWithPosters(movies);
 
     return NextResponse.json({ movies: moviesWithPosters });

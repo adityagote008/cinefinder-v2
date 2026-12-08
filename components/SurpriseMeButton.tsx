@@ -9,7 +9,7 @@ interface SurpriseMeButtonProps {
 
 export default function SurpriseMeButton({ onClick, loading }: SurpriseMeButtonProps) {
   return (
-    <div className="mt-3 px-5">
+    <div>
       <motion.button
         type="button"
         whileTap={{ scale: 0.98 }}

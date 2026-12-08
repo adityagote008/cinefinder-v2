@@ -9,6 +9,36 @@ export const QUICK_PICKS: QuickPick[] = [
   { id: "sci-fi", emoji: "🌌", label: "Sci-Fi", tint: "scifi" },
 ];
 
+// TMDB genre ids used to pick a real poster/backdrop for each quick pick card.
+export const QUICK_PICK_TMDB: Record<
+  string,
+  { genres: string; minVotes: number; featured?: Array<{ title: string; year: string }> }
+> = {
+  // "featured" titles are hand-picked and rotate daily; edit freely.
+  "action-packed": {
+    genres: "28",
+    minVotes: 1500,
+    featured: [
+      { title: "John Wick", year: "2014" },
+      { title: "Mad Max: Fury Road", year: "2015" },
+      { title: "Mission: Impossible - Fallout", year: "2018" },
+    ],
+  },
+  "mind-blowing": { genres: "9648", minVotes: 1500 },
+  comedy: { genres: "35", minVotes: 1500 },
+  "horror-night": { genres: "27", minVotes: 1000 },
+  romantic: {
+    genres: "10749",
+    minVotes: 1000,
+    featured: [
+      { title: "Sita Ramam", year: "2022" },
+      { title: "La La Land", year: "2016" },
+      { title: "Titanic", year: "1997" },
+    ],
+  },
+  "sci-fi": { genres: "878", minVotes: 1500 },
+};
+
 // ---- Slide 2: streaming platforms the viewer has access to ----
 // Keywords used to match each platform against TMDB's watch-provider list
 // (see lib/tmdb.ts getWatchProviderLogos) — several candidates per platform

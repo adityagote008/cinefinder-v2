@@ -40,7 +40,7 @@ function buildPrompt({
   if (filters.runtimes.length)
     parts.push(`Preferred runtime(s): ${filters.runtimes.join(", ")}`);
 
-  const criteria = parts.length ? parts.join("\n") : "Surprise me with well-regarded picks.";
+  const criteria = parts.length ? parts.join("\n") : "Surprise me with a varied, distinctive selection.";
   const exclusions = excludeTitles.length
     ? `\nDo not repeat any of these already-shown titles: ${excludeTitles.join(", ")}.`
     : "";
@@ -57,7 +57,7 @@ function buildPrompt({
   // infer general taste (genres/tones they gravitate to) — never a
   // requirement to match, and never a source of titles to recommend outright.
   const tasteContext = tasteSignals?.length
-    ? `\n\nFor additional personalization only — this viewer has previously saved these titles to their watchlist, which hints at their general taste: ${tasteSignals.join(", ")}. Let this softly inform tone/genre leanings if it fits naturally with the criteria above; do not let it override the explicit criteria, and do not simply recommend more titles by the same director/franchise unless that's a genuine strong match.`
+    ? `\n\nFor additional personalization only — this viewer has "crowned" these titles as their personal all-time favourites (absolute perfection to them), which is the best hint of their taste: ${tasteSignals.join(", ")}. Let this softly inform tone/genre leanings if it fits naturally with the criteria above; do not let it override the explicit criteria, and do not simply recommend more titles by the same director/franchise unless that's a genuine strong match.`
     : "";
 
   return `You are a movie/TV recommendation engine. Based on the following criteria, recommend exactly ${count} titles.
@@ -69,11 +69,14 @@ Respond with ONLY a raw JSON array (no markdown, no code fences, no commentary) 
 
 Rules:
 - "rating" should be an approximate IMDb-style rating like "8.2/10".
-- "reason" is a single enticing sentence (max 20 words) explaining why it fits the criteria — mention the platform, language, or runtime fit if those were specified. If a title is recommended partly because it resembles something in the viewer's saved watchlist, you may briefly note that connection (e.g., "In the same vein as your saved picks") — but only when it's a genuine, specific similarity, not by default.
+- "reason" is a single enticing sentence (max 20 words) explaining why it fits the criteria — mention the platform, language, or runtime fit if those were specified. If a title is recommended partly because it resembles one of the viewer's Crown Jewels (their all-time favourites), you may briefly note that connection (e.g., "In the same vein as your Crown Jewels") — but only when it's a genuine, specific similarity, not by default.
 - "reason" must NEVER reveal plot twists, endings, deaths, or major turning points — describe only premise, tone, and genre appeal, the way an official trailer or streaming service blurb would.
 - Only recommend real, existing titles.
 - Unless the person's criteria specifically call for classics, favor a mix that includes newer/recent titles alongside well-regarded older ones rather than skewing entirely toward decades-old picks — but never invent a title or release date; only include something you're confident actually exists.
 - If a platform was specified, only recommend titles genuinely available there (to the best of your knowledge); if unsure, prefer widely-available titles instead of guessing.
+- Be fair and global. Choose purely on how well a title fits the person's criteria and how much it deserves their time. Do not favour Hollywood, English-language, big-studio, franchise or streamer-owned titles by default; consider cinema from every region and language (Indian, Korean, Japanese, European, Latin American, African, Middle-Eastern, Hollywood and independent films alike). When the person has not fixed a language or region, make the list a genuine mix and avoid more than two titles from the same country or franchise. Include a lesser-known gem when it truly fits. Never recommend something because it is heavily marketed.
+- Never choose or rank titles by their rating, score or box-office. Choose by how closely each one matches the person's criteria — mood, genre, category, style, language, platform, runtime and any free-text request. The "rating" field is only information to display, not a reason to pick a title.
+- Never leave the person empty-handed. If nothing matches every criterion perfectly, return the nearest matches: relax the least important criterion first (runtime, then platform, then language), keep the rest, and say in "reason" what was relaxed (for example "closest fit — a little longer than you asked"). Never ask a question, never apologise, never return fewer than requested.
 - Return exactly ${count} items, no more, no fewer.`;
 }
 
@@ -110,6 +113,7 @@ export async function getMovieRecommendations(
   const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
+    signal: AbortSignal.timeout(45_000),
     body: JSON.stringify({
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
