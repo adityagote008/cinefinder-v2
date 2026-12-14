@@ -42,7 +42,8 @@ function UniverseGuide({
 
   const list: UniverseEntry[] = order === "release" ? universe.release : universe.story;
   const shown = filmsOnly ? list.filter((e) => e.type === "film") : list;
-  const hasSeries = universe.release.some((e) => e.type === "series");
+  const hasSeries =
+    universe.release.some((e) => e.type === "series") && universe.release.some((e) => e.type === "film");
 
   useEffect(() => {
     currentRef.current?.scrollIntoView({ block: "nearest" });
@@ -92,6 +93,9 @@ function UniverseGuide({
         {order === "release"
           ? "The order they came out — best for a first watch."
           : universe.storyNote ?? "The order events happen inside the story."}
+        {order === "story" && universe.story.length < universe.release.length
+          ? " Upcoming titles whose place in the story isn’t confirmed yet appear in Release order only."
+          : ""}
       </p>
 
       <ol className="mt-3 max-h-[360px] space-y-1 overflow-y-auto pr-1">
@@ -113,8 +117,8 @@ function UniverseGuide({
                 </span>
                 <span className="min-w-0">
                   <span className="block truncate text-[14px] font-semibold text-ink-primary">{e.label}</span>
-                  <span className="text-[11px] text-ink-secondary">
-                    {e.year}
+                  <span className={cn("text-[11px]", e.when ? "font-semibold text-red-bright" : "text-ink-secondary")}>
+                    {e.when ? `Coming ${e.when}` : e.year}
                     {e.type === "series" ? " · Series" : ""}
                   </span>
                 </span>

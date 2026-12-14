@@ -7,9 +7,12 @@ import { Comment, Movie, MovieDetails } from "@/types";
 import Header from "./Header";
 import ShareModal from "./ShareModal";
 import { ArrowLeft, Bookmark, CheckCircle, Share } from "./icons";
-import CrownButton, { CrownBadge } from "./CrownBadge";
+import CrownButton from "./CrownBadge";
 import OscarBadge, { useOscars } from "./OscarBadge";
 import FranchiseSection from "./FranchiseSection";
+import SeasonTrailer from "./SeasonTrailer";
+import SeasonsSection from "./SeasonsSection";
+import WhereToWatch from "./WhereToWatch";
 import { formatReleaseDate } from "@/lib/format";
 
 interface MovieDetailsScreenProps {
@@ -75,6 +78,7 @@ export default function MovieDetailsScreen({
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
+  const [season, setSeason] = useState<number | null>(null);
 
   const [notes, setNotes] = useState<Comment[]>([]);
   const [draftName, setDraftName] = useState("");
@@ -87,9 +91,37 @@ export default function MovieDetailsScreen({
     setNotes(loadNotes(movie));
   }, [movie]);
 
+  // Series: start on Season 1 (the spoiler-free trailer) as soon as details arrive.
+  useEffect(() => {
+    setSeason(null);
+  }, [movie.title, movie.year]);
+  useEffect(() => {
+    if (details?.mediaType === "tv" && details.seasons.length > 0 && season === null) {
+      setSeason(details.seasons[0].number);
+    }
+  }, [details, season]);
+  const pickSeason = (n: number) => {
+    setSeason(n);
+    document.getElementById("trailer-section")?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+
   // Not released yet? It can be "Must Watch" but not "Watched".
   const unreleased = movie.upcoming === true || details?.upcoming === true;
   const comingText = formatReleaseDate(details?.releaseDate ?? movie.releaseDate);
+
+  // What gets saved to Crown Jewels / Must Watch / Watched: the title plus
+  // anything the details screen has since learned (genre, poster, ids, date),
+  // so a title found through Search is stored just as completely as any other.
+  const known = (v: string | undefined | null) => Boolean(v && v !== "—" && v !== "N/A");
+  const enriched: Movie = {
+    ...movie,
+    genre: known(movie.genre) ? movie.genre : details?.genre ?? movie.genre,
+    rating: known(movie.rating) ? movie.rating : details?.rating ?? movie.rating,
+    posterUrl: movie.posterUrl ?? details?.posterUrl ?? null,
+    reason: movie.reason || (details?.synopsis ? details.synopsis.slice(0, 160) : ""),
+    releaseDate: movie.releaseDate ?? details?.releaseDate ?? null,
+    upcoming: movie.upcoming ?? details?.upcoming,
+  };
 
   useEffect(() => {
     if (details?.upcoming && isWatched) onUnreleasedDetected(movie);
@@ -199,25 +231,24 @@ export default function MovieDetailsScreen({
             {movie.title}
           </h1>
           <p className="mt-1 text-[13px] text-ink-secondary">
-            {movie.year} · {movie.genre}
+            {enriched.year} · {enriched.genre}
             {details?.director ? ` · Directed by ${details.director}` : ""}
           </p>
           <span className="mt-2 flex flex-wrap items-center gap-2">
             <span className="rounded-full border border-red-900/40 bg-red-darker/30 px-2.5 py-1 text-[12px] font-bold text-red-primary">
-              ★ {movie.rating}
+              ★ {enriched.rating}
             </span>
             {oscars ? <OscarBadge count={oscars} /> : null}
-            {isSaved ? <CrownBadge /> : null}
             <CrownButton
               crowned={isSaved}
               label={movie.title}
               disabled={!isSaved && unreleased}
               title={!isSaved && unreleased ? "You can crown it once it is released and you’ve watched it" : undefined}
-              onClick={() => onToggleWatchlist(movie)}
+              onClick={() => onToggleWatchlist(enriched)}
             />
             <button
               type="button"
-              onClick={() => onToggleMustWatch(movie)}
+              onClick={() => onToggleMustWatch(enriched)}
               aria-pressed={isMustWatch}
               title="Keep this in your Must Watch collection for later"
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors duration-200 ease-out ${
@@ -239,7 +270,7 @@ export default function MovieDetailsScreen({
             ) : (
             <button
               type="button"
-              onClick={() => onToggleWatched(movie)}
+              onClick={() => onToggleWatched(enriched)}
               aria-pressed={isWatched}
               title="Mark as watched"
               className={`flex items-center gap-1.5 rounded-full border px-3 py-1 text-[12px] font-semibold transition-colors duration-200 ease-out ${
@@ -298,6 +329,14 @@ export default function MovieDetailsScreen({
 
         {!loading && !error && details && (
           <>
+            {details.mediaType === "tv" && details.seasons.length > 0 && season !== null ? (
+              <SeasonTrailer
+                details={details}
+                title={details.title || movie.title}
+                season={season}
+                onSeason={setSeason}
+              />
+            ) : (
             <section className="mt-7">
               <h2 className="mb-3 text-[13px] font-bold tracking-widest2 text-ink-muted">
                 🎬 TRAILER
@@ -326,6 +365,7 @@ export default function MovieDetailsScreen({
                 </div>
               )}
             </section>
+            )}
 
             <section className="mt-7">
               <h2 className="mb-3 text-[13px] font-bold tracking-widest2 text-ink-muted">
@@ -335,6 +375,8 @@ export default function MovieDetailsScreen({
                 {details.synopsis || "No synopsis available for this title."}
               </p>
             </section>
+
+            <WhereToWatch tmdbId={details.tmdbId} mediaType={details.mediaType} />
 
             {details.cast.length > 0 && (
               <section className="mt-7">
@@ -373,6 +415,9 @@ export default function MovieDetailsScreen({
         )}
 
         {/* Shown after the trailer/cast have loaded, so the page never opens on this section */}
+        {!loading && details && (
+          <SeasonsSection details={details} activeSeason={season} onPick={pickSeason} />
+        )}
         {!loading && (
           <FranchiseSection
             movie={movie}

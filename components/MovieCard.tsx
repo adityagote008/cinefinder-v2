@@ -164,6 +164,14 @@ export default function MovieCard({
         <p className="mt-1.5 text-[13px] leading-snug text-ink-secondary">
           {movie.reason}
         </p>
+        {movie.availableOn && movie.availableOn.length > 0 && (
+          <p className="mt-1.5 text-[12px] font-semibold text-emerald-300">
+            Streaming on {movie.availableOn.slice(0, 3).join(" · ")}
+          </p>
+        )}
+        {movie.availabilityNote && (
+          <p className="mt-1.5 text-[12px] font-medium text-amber-300/90">{movie.availabilityNote}</p>
+        )}
         <p className="mt-1.5 text-[11px] font-semibold text-red-primary">
           Tap for trailer &amp; details →
         </p>

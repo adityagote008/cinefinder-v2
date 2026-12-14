@@ -51,6 +51,7 @@ export default function Page() {
   const [movies, setMovies] = useState<Movie[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [resultsCtx, setResultsCtx] = useState<ResultsContext | null>(null);
 
   const [pendingQuickPick, setPendingQuickPick] = useState<QuickPick | null>(null);
@@ -311,9 +312,15 @@ export default function Page() {
   );
 
   const fetchRecommendations = useCallback(
-    async (ctx: ResultsContext, excludeTitles: string[], count: number) => {
+    async (
+      ctx: ResultsContext,
+      excludeTitles: string[],
+      count: number,
+      onMovie?: (movie: Movie) => void
+    ) => {
       setLoading(true);
       setError(null);
+      setNotice(null);
       try {
         const requestBody = JSON.stringify({
             mood: ctx.mood,
@@ -331,6 +338,7 @@ export default function Page() {
             // Never suggest something they have already watched.
             excludeTitles: [...excludeTitles, ...watched.map((m) => m.title)].slice(0, 80),
             count,
+            stream: true,
         });
         // One automatic retry if the connection drops (e.g. server restarting).
         const send = () =>
@@ -346,11 +354,44 @@ export default function Page() {
           await new Promise((r) => setTimeout(r, 1200));
           res = await send();
         }
-        const data = await res.json();
-        if (!res.ok) {
+        // Titles arrive one per line as soon as they are ready.
+        if (!res.ok || !res.body) {
+          const data = await res.json().catch(() => null);
           throw new Error(data?.error ?? "Something went wrong.");
         }
-        return data.movies as Movie[];
+        const collected: Movie[] = [];
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder();
+        let pending = "";
+        const handleLine = (line: string) => {
+          if (!line.trim()) return;
+          const msg = JSON.parse(line);
+          if (msg.type === "movie") {
+            collected.push(msg.movie as Movie);
+            onMovie?.(msg.movie as Movie);
+          } else if (msg.type === "notice") {
+            setNotice(typeof msg.message === "string" ? msg.message : null);
+          } else if (msg.type === "error") {
+            throw new Error(msg.message || "Something went wrong.");
+          }
+        };
+        try {
+          for (;;) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            pending += decoder.decode(value, { stream: true });
+            let nl: number;
+            while ((nl = pending.indexOf("\n")) !== -1) {
+              handleLine(pending.slice(0, nl));
+              pending = pending.slice(nl + 1);
+            }
+          }
+          handleLine(pending);
+        } catch (streamErr) {
+          // Keep whatever already arrived; only fail if nothing did.
+          if (collected.length === 0) throw streamErr;
+        }
+        return collected;
       } catch (err) {
         const message = err instanceof Error ? err.message : "Something went wrong.";
         setError(
@@ -418,7 +459,7 @@ export default function Page() {
     setResultsCtx(ctx);
     setMovies([]);
     setScreen("results");
-    const newMovies = await fetchRecommendations(ctx, [], 5);
+    const newMovies = await fetchRecommendations(ctx, [], 5, (m) => setMovies((prev) => [...prev, m]));
     setMovies(newMovies);
   }, [fetchRecommendations]);
 
@@ -460,7 +501,7 @@ export default function Page() {
     setResultsCtx(ctx);
     setMovies([]);
     setScreen("results");
-    const newMovies = await fetchRecommendations(ctx, [], 5);
+    const newMovies = await fetchRecommendations(ctx, [], 5, (m) => setMovies((prev) => [...prev, m]));
     setMovies(newMovies);
   }, [
     filters.searchQuery,
@@ -475,8 +516,8 @@ export default function Page() {
   const handleShowMore = useCallback(async () => {
     if (!resultsCtx) return;
     const existingTitles = movies.map((m) => m.title);
-    const newMovies = await fetchRecommendations(resultsCtx, existingTitles, 5);
-    setMovies((prev) => [...prev, ...newMovies]);
+    // Each new title is appended the moment it arrives.
+    await fetchRecommendations(resultsCtx, existingTitles, 5, (m) => setMovies((prev) => [...prev, m]));
   }, [resultsCtx, movies, fetchRecommendations]);
 
   const handleSelectMovie = useCallback((movie: Movie) => {
@@ -499,6 +540,7 @@ export default function Page() {
     setMovies([]);
     setResultsCtx(null);
     setError(null);
+    setNotice(null);
     setSelectedMovie(null);
     setScreen("home");
     // Note: the watchlist is intentionally NOT cleared on reset — it's
@@ -662,6 +704,7 @@ export default function Page() {
       movies={movies}
       loading={loading}
       error={error}
+      notice={notice}
       onShowMore={handleShowMore}
       onAdjustFilters={() => setScreen("filters")}
       onReset={handleReset}

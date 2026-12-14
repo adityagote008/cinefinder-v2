@@ -5,7 +5,8 @@
 // pulled live from TMDB in release order.
 //
 // To fix or extend a list, edit the tuples below:
-//   [label, year, type?, baseTitle?]
+//   [label, year, type?, baseTitle?, when?]
+//   - when: only for titles not released yet, e.g. "3 Mar 2027"
 //   - type defaults to "film"
 //   - baseTitle is what the title is called on TMDB when `label` adds a
 //     season marker, e.g. ["Loki (Season 1)", "2021", "series", "Loki"]
@@ -17,6 +18,8 @@ export interface UniverseEntry {
   base: string;
   year: string;
   type: "film" | "series";
+  // Set for titles that are not out yet, e.g. "17 Dec 2027" (shown as "Coming …").
+  when?: string;
 }
 
 export interface Universe {
@@ -29,7 +32,7 @@ export interface Universe {
   story: UniverseEntry[];
 }
 
-type Tuple = [string, string, ("film" | "series")?, string?];
+type Tuple = [string, string, ("film" | "series")?, string?, string?];
 
 function build(
   id: string,
@@ -39,12 +42,13 @@ function build(
   storyKeys: string[],
   storyNote?: string
 ): Universe {
-  const release: UniverseEntry[] = releaseTuples.map(([label, year, type, base]) => ({
+  const release: UniverseEntry[] = releaseTuples.map(([label, year, type, base, when]) => ({
     key: `${label}|${year}`,
     label,
     base: base ?? label,
     year,
     type: type ?? "film",
+    when,
   }));
   const byKey = new Map(release.map((e) => [e.key, e]));
   const story = storyKeys.map((k) => {
@@ -92,7 +96,9 @@ const MCU = build(
     ["Eyes of Wakanda", "2025", "series"], ["Wonder Man", "2026", "series"],
     ["Daredevil: Born Again (Season 2)", "2026", "series", "Daredevil: Born Again"],
     ["The Punisher: One Last Kill", "2026"], ["Spider-Man: Brand New Day", "2026"],
-    ["VisionQuest", "2026", "series"], ["Avengers: Doomsday", "2026"],
+    ["VisionQuest", "2026", "series"], ["Avengers: Doomsday", "2026", "film", undefined, "18 Dec 2026"],
+    ["Daredevil: Born Again (Season 3)", "2027", "series", "Daredevil: Born Again", "Mar 2027"],
+    ["Avengers: Secret Wars", "2027", "film", undefined, "17 Dec 2027"],
   ],
   [
     "Eyes of Wakanda|2025", "Captain America: The First Avenger|2011", "Agent Carter (Season 1)|2015",
@@ -115,9 +121,9 @@ const MCU = build(
     "Secret Invasion|2023", "The Marvels|2023", "Agatha All Along|2024",
     "Daredevil: Born Again (Season 1)|2025", "Captain America: Brave New World|2025", "Thunderbolts*|2025",
     "Daredevil: Born Again (Season 2)|2026", "The Punisher: One Last Kill|2026", "Spider-Man: Brand New Day|2026",
-    "Avengers: Doomsday|2026",
+    "Avengers: Doomsday|2026", "Avengers: Secret Wars|2027",
   ],
-  "Story order follows published chronology guides. Loki, the multiverse titles and VisionQuest are the most debated placements. Avengers: Doomsday arrives 18 Dec 2026."
+  "Story order follows published chronology guides. Loki, the multiverse titles and VisionQuest are the most debated placements. Daredevil: Born Again Season 3 appears in Release order only until its story position is confirmed."
 );
 
 const DCU = build(
@@ -128,12 +134,13 @@ const DCU = build(
     ["Creature Commandos (Season 1)", "2024", "series", "Creature Commandos"], ["Superman", "2025"],
     ["Peacemaker (Season 2)", "2025", "series", "Peacemaker"], ["Supergirl", "2026"],
     ["Lanterns", "2026", "series"], ["Clayface", "2026"],
+    ["Man of Tomorrow", "2027", "film", undefined, "9 Jul 2027"],
   ],
   [
     "Clayface|2026", "Creature Commandos (Season 1)|2024", "Superman|2025", "Peacemaker (Season 2)|2025",
     "Supergirl|2026", "Lanterns|2026",
   ],
-  "Clayface comes out later but is set before Creature Commandos. Part of Lanterns is set in 2016 and part in 2026, so it is placed last. Gunn has said Creature Commandos takes place before Superman. Peacemaker Season 1 (2022) is treated as background from the earlier DCEU."
+  "Clayface comes out later but is set before Creature Commandos. Part of Lanterns is set in 2016 and part in 2026, so it is placed last. Gunn has said Creature Commandos takes place before Superman. Peacemaker Season 1 (2022) is treated as background from the earlier DCEU. Man of Tomorrow appears in Release order only until its story position is confirmed."
 );
 
 const DCEU = build(
@@ -175,6 +182,7 @@ const STAR_WARS = build(
     ["Star Wars: The Bad Batch", "2021", "series"], ["The Book of Boba Fett", "2021", "series"],
     ["Obi-Wan Kenobi", "2022", "series"], ["Andor", "2022", "series"], ["Ahsoka", "2023", "series"],
     ["Star Wars: Skeleton Crew", "2024", "series"], ["The Mandalorian and Grogu", "2026"],
+    ["Star Wars: Starfighter", "2027", "film", undefined, "28 May 2027"],
   ],
   [
     "Star Wars: Episode I – The Phantom Menace|1999", "Star Wars: Episode II – Attack of the Clones|2002",
@@ -185,8 +193,9 @@ const STAR_WARS = build(
     "Star Wars: Episode VI – Return of the Jedi|1983", "The Mandalorian|2019", "The Book of Boba Fett|2021",
     "Ahsoka|2023", "Star Wars: Skeleton Crew|2024", "The Mandalorian and Grogu|2026",
     "Star Wars: The Force Awakens|2015", "Star Wars: The Last Jedi|2017", "Star Wars: The Rise of Skywalker|2019",
+    "Star Wars: Starfighter|2027",
   ],
-  "Core stories only — animated shorts, Rebels and Resistance are left out. The Bad Batch overlaps Revenge of the Sith and runs after it."
+  "Core stories only — animated shorts, Rebels and Resistance are left out. The Bad Batch overlaps Revenge of the Sith and runs after it. Starfighter is set about five years after The Rise of Skywalker."
 );
 
 const WIZARDING = build(
@@ -239,10 +248,12 @@ const MONSTERVERSE = build(
     ["Godzilla", "2014"], ["Kong: Skull Island", "2017"], ["Godzilla: King of the Monsters", "2019"],
     ["Godzilla vs. Kong", "2021"], ["Monarch: Legacy of Monsters", "2023", "series"],
     ["Godzilla x Kong: The New Empire", "2024"],
+    ["Godzilla x Kong: Supernova", "2027", "film", undefined, "2027"],
   ],
   [
     "Kong: Skull Island|2017", "Godzilla|2014", "Monarch: Legacy of Monsters|2023",
     "Godzilla: King of the Monsters|2019", "Godzilla vs. Kong|2021", "Godzilla x Kong: The New Empire|2024",
+    "Godzilla x Kong: Supernova|2027",
   ],
   "Kong: Skull Island is set in 1973, well before Godzilla (2014)."
 );
@@ -274,18 +285,61 @@ const MIDDLE_EARTH = build(
     ["The Hobbit: The Desolation of Smaug", "2013"], ["The Hobbit: The Battle of the Five Armies", "2014"],
     ["The Lord of the Rings: The Rings of Power", "2022", "series", "The Lord of the Rings: The Rings of Power"],
     ["The Lord of the Rings: The War of the Rohirrim", "2024"],
+    ["The Lord of the Rings: The Hunt for Gollum", "2027", "film", undefined, "17 Dec 2027"],
   ],
   [
     "The Lord of the Rings: The Rings of Power|2022", "The Lord of the Rings: The War of the Rohirrim|2024",
     "The Hobbit: An Unexpected Journey|2012", "The Hobbit: The Desolation of Smaug|2013",
-    "The Hobbit: The Battle of the Five Armies|2014", "The Lord of the Rings: The Fellowship of the Ring|2001",
+    "The Hobbit: The Battle of the Five Armies|2014", "The Lord of the Rings: The Hunt for Gollum|2027",
+    "The Lord of the Rings: The Fellowship of the Ring|2001",
     "The Lord of the Rings: The Two Towers|2002", "The Lord of the Rings: The Return of the King|2003",
   ],
-  "Most fans still prefer release order (Lord of the Rings first)."
+  "Most fans still prefer release order (Lord of the Rings first). The Hunt for Gollum is set between The Hobbit and The Fellowship of the Ring."
+);
+
+const GOT = build(
+  "game-of-thrones",
+  "Game of Thrones universe",
+  "Westeros on screen.",
+  [
+    ["Game of Thrones", "2011", "series"],
+    ["House of the Dragon", "2022", "series"],
+    ["A Knight of the Seven Kingdoms", "2026", "series"],
+  ],
+  ["House of the Dragon|2022", "A Knight of the Seven Kingdoms|2026", "Game of Thrones|2011"],
+  "House of the Dragon is set roughly 170 years before Game of Thrones, and A Knight of the Seven Kingdoms roughly 90 years before. Most fans still start with Game of Thrones."
+);
+
+const BREAKING_BAD = build(
+  "breaking-bad",
+  "Breaking Bad universe",
+  "The story of Walter White and Saul Goodman.",
+  [
+    ["Breaking Bad", "2008", "series"],
+    ["Better Call Saul", "2015", "series"],
+    ["El Camino: A Breaking Bad Movie", "2019"],
+  ],
+  ["Breaking Bad|2008", "Better Call Saul|2015", "El Camino: A Breaking Bad Movie|2019"],
+  "Release order is the way to watch. Better Call Saul starts years before Breaking Bad but is best enjoyed after it; El Camino continues right after the Breaking Bad finale."
+);
+
+const THE_BOYS = build(
+  "the-boys",
+  "The Boys universe",
+  "Vought’s world of corrupt superheroes.",
+  [
+    ["The Boys", "2019", "series"],
+    ["The Boys Presents: Diabolical", "2022", "series"],
+    ["Gen V", "2023", "series"],
+    ["Vought Rising", "2027", "series", undefined, "3 Mar 2027"],
+  ],
+  ["Vought Rising|2027", "The Boys|2019", "Gen V|2023", "The Boys Presents: Diabolical|2022"],
+  "Watch The Boys first. Vought Rising (Prime Video, 3 March 2027) is a prequel set in the 1950s, so it is best saved until you have seen The Boys. Gen V happens alongside the later seasons of The Boys, and Diabolical is a set of standalone animated shorts."
 );
 
 export const UNIVERSES: Universe[] = [
   MCU, DCU, DCEU, STAR_WARS, WIZARDING, XMEN, MONSTERVERSE, CONJURING, MIDDLE_EARTH,
+  GOT, BREAKING_BAD, THE_BOYS,
 ];
 
 function norm(s: string): string {

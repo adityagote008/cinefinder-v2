@@ -1,7 +1,19 @@
 import { Movie } from "@/types";
 
-const GEMINI_MODEL = "gemini-3.1-flash-lite";
-const GEMINI_URL = `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent`;
+// Models tried in order. If one is overloaded (503), rate-limited (429) or not
+// available to this key, the next one is used automatically. Override without
+// touching code by setting GEMINI_MODELS="modelA,modelB,modelC" (env var).
+// gemini-3.1-flash-lite is scheduled for shutdown on 7 May 2027; Google's
+// recommended replacement is gemini-3.5-flash-lite.
+const DEFAULT_MODELS = ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite", "gemini-3.8-flash"];
+
+function modelChain(): string[] {
+  const fromEnv = (process.env.GEMINI_MODELS ?? "")
+    .split(",")
+    .map((m) => m.trim())
+    .filter((m) => /^[a-z0-9.\-]+$/i.test(m));
+  return (fromEnv.length ? fromEnv : DEFAULT_MODELS).slice(0, 5);
+}
 
 interface GeminiRequestParams {
   filters: {
@@ -110,25 +122,10 @@ export async function getMovieRecommendations(
 
   const prompt = buildPrompt(params);
 
-  const res = await fetch(`${GEMINI_URL}?key=${apiKey}`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    signal: AbortSignal.timeout(45_000),
-    body: JSON.stringify({
-      contents: [{ parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.9,
-        responseMimeType: "application/json",
-      },
-    }),
-  });
-
-  if (!res.ok) {
-    const errText = await res.text();
-    throw new Error(`Gemini API error (${res.status}): ${errText}`);
-  }
-
+  const { res, model, finish } = await callGemini("generate", prompt);
+  console.log(`[gemini] served by ${model}`);
   const data = await res.json();
+  finish();
   const text: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
 
   if (!text) {
@@ -154,4 +151,193 @@ export async function getMovieRecommendations(
   }
 
   return sanitized;
+}
+
+
+// ---- Streaming -----------------------------------------------------------
+// Pulls complete top-level {...} objects out of a JSON array that is arriving
+// in pieces, so each recommendation can be shown the moment it is finished
+// instead of after the whole answer.
+const GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models";
+
+// Calls Gemini, moving down the model chain when a model is busy, limited or
+// unavailable. Returns the first successful response and the model that
+// served it. Gives up new attempts after ~22 seconds so the caller can fall
+// back to the backup engine instead of making the viewer wait.
+async function callGemini(
+  kind: "generate" | "stream",
+  prompt: string
+): Promise<{ res: Response; model: string; finish: () => void }> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("GEMINI_API_KEY is not configured on the server.");
+
+  const started = Date.now();
+  const headerMs = kind === "stream" ? 9_000 : 30_000;
+  let lastError = "no response";
+
+  for (const model of modelChain()) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      if (Date.now() - started > 22_000) throw new Error(`Gemini unavailable (${lastError})`);
+      const url =
+        kind === "stream"
+          ? `${GEMINI_BASE}/${model}:streamGenerateContent?alt=sse&key=${apiKey}`
+          : `${GEMINI_BASE}/${model}:generateContent?key=${apiKey}`;
+      const controller = new AbortController();
+      const headerTimer = setTimeout(() => controller.abort(), headerMs);
+      try {
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ parts: [{ text: prompt }] }],
+            generationConfig: { temperature: 0.9, responseMimeType: "application/json" },
+          }),
+        });
+        clearTimeout(headerTimer);
+        if (res.ok) {
+          const overall = setTimeout(() => controller.abort(), 45_000);
+          return { res, model, finish: () => clearTimeout(overall) };
+        }
+        const body = await res.text().catch(() => "");
+        lastError = `${model} ${res.status}`;
+        console.warn(`[gemini] ${model} returned ${res.status} (attempt ${attempt + 1})`);
+        if (res.status === 401) throw new Error(`Gemini API error (401): invalid API key. ${body.slice(0, 200)}`);
+        if (res.status === 429 || res.status >= 500) {
+          if (attempt === 0) {
+            await new Promise((r) => setTimeout(r, 600));
+            continue; // one quick retry of the same model
+          }
+          break; // then try the next model
+        }
+        break; // 400 / 403 / 404: this model isn't usable here — next model
+      } catch (err) {
+        clearTimeout(headerTimer);
+        if (err instanceof Error && err.message.startsWith("Gemini API error (401)")) throw err;
+        lastError = `${model} ${(err as Error)?.name ?? "error"}`;
+        console.warn(`[gemini] ${model} failed: ${lastError}`);
+        break; // timeout / network: don't hammer the same model
+      }
+    }
+  }
+  throw new Error(`Gemini API error (503): all models busy (${lastError})`);
+}
+
+export class ArrayObjectParser {
+  private buf = "";
+  private pos = 0;
+  private depth = 0;
+  private inString = false;
+  private escaped = false;
+  private start = -1;
+  private seenArray = false;
+
+  push(chunk: string): string[] {
+    this.buf += chunk;
+    const done: string[] = [];
+    for (; this.pos < this.buf.length; this.pos++) {
+      const c = this.buf[this.pos];
+      if (this.inString) {
+        if (this.escaped) this.escaped = false;
+        else if (c === "\\") this.escaped = true;
+        else if (c === '"') this.inString = false;
+        continue;
+      }
+      if (c === '"') {
+        this.inString = true;
+      } else if (c === "[" && !this.seenArray && this.depth === 0) {
+        this.seenArray = true;
+      } else if (c === "{") {
+        if (this.depth === 0) this.start = this.pos;
+        this.depth++;
+      } else if (c === "}") {
+        this.depth--;
+        if (this.depth === 0 && this.start >= 0) {
+          done.push(this.buf.slice(this.start, this.pos + 1));
+          this.start = -1;
+        }
+      }
+    }
+    return done;
+  }
+}
+
+// Same prompt and model as getMovieRecommendations, but calls `onMovie` for
+// each title as soon as Gemini has written it. Retries once if Gemini is
+// briefly overloaded before sending anything.
+export async function streamMovieRecommendations(
+  params: GeminiRequestParams,
+  onMovie: (movie: Movie) => void
+): Promise<{ count: number; firstMs: number | null; totalMs: number }> {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) throw new Error("GEMINI_API_KEY is not configured on the server.");
+
+  const prompt = buildPrompt(params);
+  const excluded = new Set(params.excludeTitles.map((t) => t.trim().toLowerCase()));
+  const seen = new Set<string>();
+  const t0 = Date.now();
+  let firstMs: number | null = null;
+  let count = 0;
+
+  const { res, model, finish } = await callGemini("stream", prompt);
+  if (!res.body) {
+    finish();
+    throw new Error("Gemini API error (502): empty stream");
+  }
+  console.log(`[gemini] streaming from ${model}`);
+
+  const parser = new ArrayObjectParser();
+  const decoder = new TextDecoder();
+  const reader = res.body.getReader();
+  let sse = "";
+
+  const handleObject = (raw: string) => {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return;
+    }
+    const movie = sanitizeMovie(parsed);
+    if (!movie) return;
+    const key = movie.title.trim().toLowerCase();
+    if (excluded.has(key) || seen.has(key)) return;
+    seen.add(key);
+    if (firstMs === null) firstMs = Date.now() - t0;
+    count += 1;
+    onMovie(movie);
+  };
+
+  const handleEvent = (event: string) => {
+    for (const line of event.split("\n")) {
+      if (!line.startsWith("data:")) continue;
+      const payload = line.slice(5).trim();
+      if (!payload || payload === "[DONE]") continue;
+      try {
+        const data = JSON.parse(payload);
+        const text: string | undefined = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+        if (text) parser.push(text).forEach(handleObject);
+      } catch {
+        // ignore a partial / non-JSON event
+      }
+    }
+  };
+
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    sse += decoder.decode(value, { stream: true });
+    let idx: number;
+    // SSE events are separated by a blank line
+    while ((idx = sse.search(/\r?\n\r?\n/)) !== -1) {
+      const event = sse.slice(0, idx);
+      sse = sse.slice(idx).replace(/^\r?\n\r?\n/, "");
+      handleEvent(event);
+    }
+  }
+  if (sse.trim()) handleEvent(sse);
+  finish();
+
+  if (count === 0) throw new Error("Gemini did not return any usable recommendations.");
+  return { count, firstMs, totalMs: Date.now() - t0 };
 }

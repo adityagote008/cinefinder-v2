@@ -14,6 +14,7 @@ interface ResultsScreenProps {
   movies: Movie[];
   loading: boolean;
   error: string | null;
+  notice?: string | null;
   onShowMore: () => void;
   onAdjustFilters: () => void;
   onReset: () => void;
@@ -28,6 +29,7 @@ export default function ResultsScreen({
   movies,
   loading,
   error,
+  notice,
   onShowMore,
   onAdjustFilters,
   onReset,
@@ -47,9 +49,15 @@ export default function ResultsScreen({
       <ResultsHeader title={title} count={movies.length} />
 
       <div className="flex-1 px-5">
+        {notice && (
+          <div className="mt-5 rounded-2xl border border-amber-400/30 bg-amber-400/10 p-4 text-[13px] leading-snug text-amber-200">
+            {notice}
+          </div>
+        )}
+
         {error && (
           <div className="mt-6 rounded-2xl border border-red-900/40 bg-red-darker/20 p-4 text-[14px] text-red-primary">
-            Hmm, couldn&apos;t pull anything up: {error}
+            {error}
           </div>
         )}
 

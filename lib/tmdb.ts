@@ -1,4 +1,15 @@
-import { CastMember, CollectionPart, FranchiseInfo, Movie, MovieDetails, SearchResult, TrendingItem } from "@/types";
+import {
+  CastMember,
+  CollectionPart,
+  FranchiseInfo,
+  Movie,
+  MovieDetails,
+  SearchResult,
+  SeasonInfo,
+  SeasonTrailer,
+  TrendingItem,
+  WhereToWatch,
+} from "@/types";
 
 // Some networks block api.themoviedb.org. TMDB also serves the same API from
 // api.tmdb.org — set TMDB_API_BASE=https://api.tmdb.org/3 in .env.local to use it.
@@ -253,8 +264,36 @@ export async function getMovieDetails(
     const voteAverage: number | undefined = data?.vote_average;
     const rating = typeof voteAverage === "number" ? `${voteAverage.toFixed(1)}/10` : "N/A";
 
+    // TV: the list of real seasons (specials, "Season 0", are left out).
+    const now = Date.now();
+    const seasons: SeasonInfo[] =
+      mediaType === "tv"
+        ? ((data?.seasons ?? []) as Array<{
+            season_number: number;
+            name?: string;
+            air_date?: string | null;
+            episode_count?: number;
+            poster_path: string | null;
+          }>)
+            .filter((s) => s.season_number >= 1)
+            .map((s) => ({
+              number: s.season_number,
+              name: s.name || `Season ${s.season_number}`,
+              year: (s.air_date ?? "").slice(0, 4) || "—",
+              airDate: s.air_date || null,
+              episodes: s.episode_count ?? 0,
+              posterUrl: s.poster_path ? `${TMDB_IMAGE_BASE}${s.poster_path}` : null,
+              upcoming: s.air_date ? new Date(`${s.air_date}T00:00:00Z`).getTime() > now : false,
+            }))
+            .sort((a, b) => a.number - b.number)
+        : [];
+
     return {
       trailerKey,
+      tmdbId,
+      mediaType,
+      seasons,
+      originalLanguage: (data?.original_language as string | undefined) ?? null,
       releaseDate: releaseDate || null,
       upcoming: releaseDate ? new Date(`${releaseDate}T00:00:00Z`).getTime() > Date.now() : false,
       collectionId: (data?.belongs_to_collection?.id as number | undefined) ?? null,
@@ -944,7 +983,12 @@ export async function searchTitles(query: string): Promise<SearchResult[]> {
             typeof r.vote_average === "number" && (r.vote_count ?? 0) > 0 && r.vote_average > 0
               ? r.vote_average.toFixed(1)
               : null,
-          overview: (r.overview ?? "").slice(0, 160),
+          overview: (() => {
+            const o = (r.overview ?? "").trim();
+            if (o.length <= 160) return o;
+            const cut = o.slice(0, 160);
+            return `${cut.slice(0, Math.max(cut.lastIndexOf(" "), 80))}…`;
+          })(),
           releaseDate: date || null,
           upcoming: date ? new Date(`${date}T00:00:00Z`).getTime() > now : false,
         };
@@ -952,4 +996,276 @@ export async function searchTitles(query: string): Promise<SearchResult[]> {
   } catch {
     return [];
   }
+}
+
+
+// ---- Season trailers (spoiler-free viewing of a series) -------------------
+export async function getSeasonTrailer(
+  tvId: number,
+  season: number,
+  title: string,
+  originalLanguage?: string
+): Promise<SeasonTrailer> {
+  const searchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+    `${title} season ${season} official trailer`
+  )}`;
+  const apiKey = process.env.TMDB_API_KEY;
+  if (!apiKey) return { trailerKey: null, searchUrl };
+
+  const url = new URL(`${TMDB_BASE}/tv/${tvId}/season/${season}/videos`);
+  url.searchParams.set("api_key", apiKey);
+  url.searchParams.set("include_video_language", "en,hi,ta,te,ml,kn,null");
+  const res = await tmdbFetch(url.toString(), { next: { revalidate: 86400 } }, 2);
+  if (!res) return { trailerKey: null, searchUrl };
+
+  try {
+    const data = await res.json();
+    const videos: TmdbVideo[] = data?.results ?? [];
+    return { trailerKey: await pickTrailerKey(videos, originalLanguage), searchUrl };
+  } catch {
+    return { trailerKey: null, searchUrl };
+  }
+}
+
+// ---- Where to watch (TMDB / JustWatch data) --------------------------------
+const WATCH_REGION = (process.env.TMDB_WATCH_REGION ?? "IN").toUpperCase();
+
+interface ProviderEntry {
+  provider_name: string;
+}
+
+export async function getWhereToWatch(
+  tmdbId: number,
+  mediaType: "movie" | "tv"
+): Promise<WhereToWatch> {
+  const empty: WhereToWatch = { region: WATCH_REGION, known: false, stream: [], rentBuy: [] };
+  const apiKey = process.env.TMDB_API_KEY;
+  if (!apiKey) return empty;
+
+  const url = new URL(`${TMDB_BASE}/${mediaType}/${tmdbId}/watch/providers`);
+  url.searchParams.set("api_key", apiKey);
+  const res = await tmdbFetch(url.toString(), { next: { revalidate: 21600 } }, 2);
+  if (!res) return empty;
+
+  try {
+    const data = await res.json();
+    const entry = data?.results?.[WATCH_REGION] as
+      | { flatrate?: ProviderEntry[]; ads?: ProviderEntry[]; free?: ProviderEntry[]; rent?: ProviderEntry[]; buy?: ProviderEntry[] }
+      | undefined;
+    if (!entry) return empty;
+    const names = (list?: ProviderEntry[]) => (list ?? []).map((p) => p.provider_name);
+    const stream = [...new Set([...names(entry.flatrate), ...names(entry.ads), ...names(entry.free)])];
+    const rentBuy = [...new Set([...names(entry.rent), ...names(entry.buy)])].filter((n) => !stream.includes(n));
+    return { region: WATCH_REGION, known: true, stream, rentBuy };
+  } catch {
+    return empty;
+  }
+}
+
+// TMDB spells providers its own way ("Amazon Prime Video", "Disney Plus
+// Hotstar", "Zee5", "Sony LIV"), so each CineFinder platform label is matched
+// with a small pattern instead of exact text.
+const PLATFORM_PATTERNS: Array<[RegExp, RegExp]> = [
+  [/netflix/i, /netflix/i],
+  [/prime|amazon/i, /prime|amazon/i],
+  [/hotstar|jio\s?cinema|disney/i, /hotstar|jio\s?cinema|disney/i],
+  [/zee\s?5/i, /zee\s?5/i],
+  [/sony\s?liv/i, /sony\s?liv/i],
+  [/apple/i, /apple/i],
+  [/mx\s?player/i, /mx\s?player/i],
+  [/youtube/i, /youtube/i],
+];
+
+export function providerMatchesPlatform(providerName: string, platformLabel: string): boolean {
+  for (const [labelRe, providerRe] of PLATFORM_PATTERNS) {
+    if (labelRe.test(platformLabel)) return providerRe.test(providerName);
+  }
+  const wanted = platformLabel.toLowerCase().replace(/[^a-z0-9]/g, "");
+  return wanted.length > 2 && providerName.toLowerCase().replace(/[^a-z0-9]/g, "").includes(wanted);
+}
+
+export type PlatformVerdict = { status: "yes" | "no" | "unknown"; providers: string[] };
+
+// Is this title on one of the platforms the viewer chose? "unknown" means
+// TMDB has no streaming data for it (or couldn't be reached) — never a "no".
+export async function verifyOnPlatforms(movie: Movie, platformLabels: string[]): Promise<PlatformVerdict> {
+  const budget = <T,>(p: Promise<T>, fallback: T): Promise<T> =>
+    Promise.race([p, new Promise<T>((r) => setTimeout(() => r(fallback), 4000))]);
+
+  const identity = await budget(findTmdbIdentity(movie.title, movie.year), null);
+  if (!identity) return { status: "unknown", providers: [] };
+  const where = await budget(getWhereToWatch(identity.tmdbId, identity.mediaType), null);
+  if (!where || !where.known) return { status: "unknown", providers: [] };
+
+  const matching = where.stream.filter((p) => platformLabels.some((l) => providerMatchesPlatform(p, l)));
+  return matching.length > 0
+    ? { status: "yes", providers: matching }
+    : { status: "no", providers: where.stream };
+}
+
+// ---- Backup engine -----------------------------------------------------------
+// If the AI is unavailable, picks are matched straight from TMDB using the
+// viewer's filters (genre/mood, language, runtime, platform, movie vs series).
+// Ordering is by current popularity — never by rating — and anything already
+// watched or excluded is skipped.
+export interface BackupFilters {
+  mood: string[];
+  genre: string[];
+  category: string[];
+  style: string[];
+  languages: string[];
+  runtimes: string[];
+  platforms: string[];
+}
+
+const MOVIE_GENRES: Record<string, number> = {
+  action: 28, adventure: 12, animation: 16, comedy: 35, crime: 80, documentary: 99, drama: 18,
+  family: 10751, fantasy: 14, history: 36, horror: 27, music: 10402, musical: 10402, mystery: 9648,
+  romance: 10749, romantic: 10749, "sci-fi": 878, "science fiction": 878, thriller: 53, war: 10752, western: 37,
+  superhero: 28, heist: 80, supernatural: 14, "psychological thriller": 53, "coming of age": 18,
+  biography: 36, political: 18, "adult animation": 16, "adult comedy": 35, "romantic comedy": 35,
+};
+// Mood words -> the genres that usually carry that feeling.
+const MOOD_GENRES: Array<[RegExp, number[]]> = [
+  [/happy|feel.?good|uplift|heartwarm|cheer|fun|quirky|light/i, [35, 10751]],
+  [/sad|emotional|tear|bittersweet|cry|moving/i, [18, 10749]],
+  [/romantic|love|date/i, [10749]],
+  [/motivat|inspir|empower/i, [18]],
+  [/dark|gritty|brooding/i, [80, 53, 27]],
+  [/mind|twist|puzzl|thought|cerebral/i, [878, 9648]],
+  [/horror|scary|eerie|creepy/i, [27]],
+  [/intense|adrenaline|edge|suspens|thrill|tense/i, [53, 28]],
+  [/action|epic|explosive/i, [28, 12]],
+  [/nostalg|classic|retro/i, [18, 35]],
+  [/chill|relax|cozy|calm/i, [35, 10749]],
+  [/family|kids/i, [10751]],
+];
+const LANGUAGE_CODES: Array<[RegExp, string]> = [
+  [/english/i, "en"], [/hindi/i, "hi"], [/korean/i, "ko"], [/japanese/i, "ja"], [/spanish/i, "es"],
+  [/french/i, "fr"], [/tamil/i, "ta"], [/telugu/i, "te"], [/malayalam/i, "ml"], [/kannada/i, "kn"],
+  [/bengali/i, "bn"], [/marathi/i, "mr"], [/regional/i, "ta|te|ml|kn|bn|mr|pa|gu"], [/german/i, "de"],
+  [/italian/i, "it"], [/portuguese/i, "pt"], [/chinese|mandarin/i, "zh"],
+];
+
+let providerListCache: { at: number; movie: Array<{ id: number; name: string }> } | null = null;
+
+async function providerIdsFor(apiKey: string, labels: string[]): Promise<number[]> {
+  const wanted = labels.filter((l) => !/^any\b/i.test(l.trim()));
+  if (wanted.length === 0) return [];
+  if (!providerListCache || Date.now() - providerListCache.at > 6 * 3600_000) {
+    const url = new URL(`${TMDB_BASE}/watch/providers/movie`);
+    url.searchParams.set("api_key", apiKey);
+    url.searchParams.set("watch_region", WATCH_REGION);
+    const res = await tmdbFetch(url.toString(), { next: { revalidate: 21600 } }, 2);
+    if (!res) return [];
+    const data = await res.json().catch(() => null);
+    providerListCache = {
+      at: Date.now(),
+      movie: ((data?.results ?? []) as Array<{ provider_id: number; provider_name: string }>).map((p) => ({
+        id: p.provider_id,
+        name: p.provider_name,
+      })),
+    };
+  }
+  const ids = providerListCache.movie
+    .filter((p) => wanted.some((l) => providerMatchesPlatform(p.name, l)))
+    .map((p) => p.id);
+  return [...new Set(ids)].slice(0, 8);
+}
+
+export async function tmdbBackupPicks(
+  filters: BackupFilters,
+  excludeTitles: string[],
+  count: number
+): Promise<Movie[]> {
+  const apiKey = process.env.TMDB_API_KEY;
+  if (!apiKey) return [];
+
+  const isTv = filters.category.concat(filters.runtimes).some((c) => /series|show|binge|episod/i.test(c));
+  const isAnime = filters.category.concat(filters.style).some((c) => /anime/i.test(c));
+  const type: "movie" | "tv" = isTv ? "tv" : "movie";
+
+  // genres: explicit picks first; otherwise derived from the mood
+  const explicit = [...filters.genre, ...filters.style]
+    .map((g) => MOVIE_GENRES[g.toLowerCase().trim()])
+    .filter((n): n is number => typeof n === "number");
+  const fromMood = filters.mood.flatMap((m) => MOOD_GENRES.find(([re]) => re.test(m))?.[1] ?? []);
+  let genreIds = [...new Set(explicit.length ? explicit : fromMood)];
+  if (isAnime) genreIds = [...new Set([...genreIds, 16])];
+  const tvGenre = (id: number) => (id === 28 || id === 12 ? 10759 : id === 878 || id === 14 ? 10765 : id === 27 || id === 53 ? 9648 : id === 10752 ? 10768 : id);
+  if (type === "tv") genreIds = [...new Set(genreIds.map(tvGenre))];
+
+  const lang = isAnime
+    ? "ja"
+    : filters.languages.map((l) => LANGUAGE_CODES.find(([re]) => re.test(l))?.[1]).filter(Boolean).join("|");
+
+  const runtime = filters.runtimes.join(" ");
+  const rt: Record<string, string> = {};
+  if (type === "movie") {
+    if (/under|short|quick|<\s*90/i.test(runtime)) rt["with_runtime.lte"] = "95";
+    else if (/epic|long|150\+|2\.5|3\s*h/i.test(runtime)) rt["with_runtime.gte"] = "150";
+    else if (/90|standard|2\s*h|feature/i.test(runtime)) {
+      rt["with_runtime.gte"] = "85";
+      rt["with_runtime.lte"] = "150";
+    }
+  }
+  const providers = await providerIdsFor(apiKey, filters.platforms);
+
+  const build = (loose: number): URLSearchParams => {
+    const q = new URLSearchParams({
+      api_key: apiKey,
+      sort_by: "popularity.desc", // popularity, never rating
+      include_adult: "false",
+      "vote_count.gte": "150",
+      language: "en-US",
+    });
+    if (genreIds.length) q.set("with_genres", genreIds.join("|"));
+    if (lang && loose < 3) q.set("with_original_language", lang);
+    if (loose < 1) Object.entries(rt).forEach(([k, v]) => q.set(k, v));
+    if (providers.length && loose < 2) {
+      q.set("with_watch_providers", providers.join("|"));
+      q.set("watch_region", WATCH_REGION);
+      q.set("with_watch_monetization_types", "flatrate|ads|free");
+    }
+    return q;
+  };
+
+  const excluded = new Set(excludeTitles.map((t) => t.trim().toLowerCase()));
+  const picked = new Map<number, Movie>();
+  const day = Math.floor(Date.now() / 86_400_000);
+
+  // Start strict; relax the least important filter first until there are enough.
+  for (let loose = 0; loose <= 3 && picked.size < count; loose++) {
+    const page = String(1 + ((day + loose + picked.size) % 3));
+    const q = build(loose);
+    q.set("page", page);
+    const res = await tmdbFetch(`${TMDB_BASE}/discover/${type}?${q.toString()}`, { next: { revalidate: 3600 } }, 2);
+    if (!res) continue;
+    const data = await res.json().catch(() => null);
+    const results: Array<{
+      id: number; title?: string; name?: string; release_date?: string; first_air_date?: string;
+      poster_path: string | null; vote_average?: number; overview?: string; genre_ids?: number[];
+    }> = data?.results ?? [];
+    // a little variety so repeated taps don't give the same list
+    const shuffled = [...results].sort((a, b) => ((a.id * 7 + day) % 13) - ((b.id * 7 + day) % 13));
+    for (const r of shuffled) {
+      const title = r.title ?? r.name;
+      if (!title || !r.poster_path || picked.has(r.id) || excluded.has(title.trim().toLowerCase())) continue;
+      const date = r.release_date ?? r.first_air_date ?? "";
+      const overview = (r.overview ?? "").trim();
+      picked.set(r.id, {
+        title,
+        year: date.slice(0, 4) || "—",
+        genre: (r.genre_ids ?? []).map((g) => GENRE_NAMES[g]).filter(Boolean).slice(0, 2).join("/") || "—",
+        rating: typeof r.vote_average === "number" && r.vote_average > 0 ? `${r.vote_average.toFixed(1)}/10` : "N/A",
+        reason: overview ? (overview.length > 120 ? `${overview.slice(0, overview.lastIndexOf(" ", 117))}…` : overview) : "Matched to your filters.",
+        posterUrl: `${TMDB_IMAGE_BASE}${r.poster_path}`,
+        tmdbId: r.id,
+        mediaType: type,
+        releaseDate: date || null,
+      });
+      if (picked.size >= count) break;
+    }
+  }
+  return [...picked.values()].slice(0, count);
 }

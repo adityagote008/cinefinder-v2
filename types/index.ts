@@ -43,6 +43,9 @@ export interface Movie {
   // Set when known (trending, franchise, details) so unreleased titles can't be marked "watched".
   releaseDate?: string | null;
   upcoming?: boolean;
+  // Filled in when platforms were verified against TMDB's streaming data.
+  availableOn?: string[];
+  availabilityNote?: string;
 }
 
 export interface RecommendResponse {
@@ -61,6 +64,10 @@ export interface MovieDetails {
   collectionId: number | null;
   collectionName: string | null;
   trailerSearchUrl: string;
+  tmdbId: number;
+  mediaType: "movie" | "tv";
+  seasons: SeasonInfo[];
+  originalLanguage: string | null;
   releaseDate: string | null;
   upcoming: boolean;
   cast: CastMember[];
@@ -124,4 +131,26 @@ export interface SearchResult {
   overview: string;
   releaseDate: string | null;
   upcoming: boolean;
+}
+
+export interface SeasonInfo {
+  number: number;
+  name: string;
+  year: string;
+  airDate: string | null;
+  episodes: number;
+  posterUrl: string | null;
+  upcoming: boolean;
+}
+
+export interface SeasonTrailer {
+  trailerKey: string | null;
+  searchUrl: string;
+}
+
+export interface WhereToWatch {
+  region: string;
+  known: boolean;
+  stream: string[];
+  rentBuy: string[];
 }
